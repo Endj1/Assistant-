@@ -366,7 +366,7 @@ def transcribe_voice(file_id: str) -> str:
 # ---------------------------------------------------------------------------
 # Веб-поиск (Google News RSS, бесплатно, без ключа — лучше работает с серверных IP)
 # ---------------------------------------------------------------------------
-def web_search_duckduckgo(query: str, max_results: int = 5):
+def web_search_google_news(query: str, max_results: int = 5):
     resp = requests.get(
         "https://news.google.com/rss/search",
         params={"q": query, "hl": "ru", "gl": "RU", "ceid": "RU:ru"},
@@ -395,7 +395,7 @@ def web_search_duckduckgo(query: str, max_results: int = 5):
 
 def answer_with_web_search(chat_id, query):
     try:
-        results = web_search_duckduckgo(query)
+        results = web_search_google_news(query)
     except Exception as e:
         print("Ошибка веб-поиска:", e)
         results = []
