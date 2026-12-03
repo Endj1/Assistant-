@@ -95,6 +95,15 @@ def send_photo(chat_id, photo_url, caption=""):
     )
 
 
+def send_audio(chat_id, audio_url, caption="", title="", performer=""):
+    payload = {"chat_id": chat_id, "audio": audio_url, "caption": caption[:1000]}
+    if title:
+        payload["title"] = title
+    if performer:
+        payload["performer"] = performer
+    requests.post(f"{TELEGRAM_API}/sendAudio", json=payload, timeout=60)
+
+
 # ---------------------------------------------------------------------------
 # ИИ-чат (Groq)
 # ---------------------------------------------------------------------------
@@ -364,6 +373,40 @@ def transcribe_voice(file_id: str) -> str:
 
 
 # ---------------------------------------------------------------------------
+# Поиск музыки (Deezer, бесплатно, без ключа — превью 30 сек + ссылка на полный трек)
+# ---------------------------------------------------------------------------
+def search_music(query: str):
+    resp = requests.get("https://api.deezer.com/search", params={"q": query}, timeout=15)
+    resp.raise_for_status()
+    return resp.json().get("data", [])
+
+
+def handle_music_request(chat_id, query):
+    try:
+        results = search_music(query)
+    except Exception as e:
+        send_message(chat_id, "Не удалось найти музыку, попробуйте позже.", with_keyboard=True)
+        print("Ошибка поиска музыки:", e)
+        return
+
+    if not results:
+        send_message(chat_id, f"Не нашёл «{query}», попробуйте написать иначе.", with_keyboard=True)
+        return
+
+    track = results[0]
+    title = track.get("title", "")
+    artist = track.get("artist", {}).get("name", "")
+    preview = track.get("preview")
+    link = track.get("link", "")
+    caption = f"{artist} — {title}\n🎧 Полная версия: {link}"
+
+    if preview:
+        send_audio(chat_id, preview, caption=caption, title=title, performer=artist)
+    else:
+        send_message(chat_id, caption, with_keyboard=True)
+
+
+# ---------------------------------------------------------------------------
 # Веб-поиск (Google News RSS, бесплатно, без ключа — лучше работает с серверных IP)
 # ---------------------------------------------------------------------------
 def web_search_google_news(query: str, max_results: int = 5):
@@ -576,7 +619,9 @@ def process_text_message(chat_id, user_text, voice_note=False):
             "напишите, например: «100 USD в рубли» или «5 км в мили».\n\n"
             "Также можете прислать фото — я опишу, что на нём.\n\n"
             "А если нужна свежая информация из интернета — напишите "
-            "«найди ...» или «поищи ...».",
+            "«найди ...» или «поищи ...».\n\n"
+            "Хотите послушать музыку — напишите «включи ...» или «поставь ...» "
+            "с названием трека.",
             with_keyboard=True,
         )
         return "ok"
@@ -696,6 +741,16 @@ def process_text_message(chat_id, user_text, voice_note=False):
             with reminders_lock:
                 reminders.append({"chat_id": chat_id, "due_ts": time.time() + minutes * 60, "text": body})
             send_message(chat_id, f"Хорошо, напомню через {minutes} мин: «{body}»", with_keyboard=True)
+        return "ok"
+
+    # --- Поиск музыки — раньше общего поиска и событий ---
+    music_match = re.match(r"^(?:включи|поставь)\s+(.+)$", user_text, flags=re.IGNORECASE) or re.match(
+        r"^найди\s+(?:музыку|песню|трек)\s+(.+)$", user_text, flags=re.IGNORECASE
+    )
+    if music_match:
+        query = music_match.group(1).strip()
+        send_message(chat_id, "Ищу трек...")
+        handle_music_request(chat_id, query)
         return "ok"
 
     # --- Вопрос про мероприятия/афишу — через веб-поиск (отдельного сервиса афиши нет) ---
