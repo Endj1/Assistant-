@@ -30,7 +30,7 @@ SYSTEM_PROMPT = (
 
 BTN_REMIND = "⏰ Напоминание"
 BTN_WEATHER = "🌤 Погода"
-BTN_NEWS = "📰 Новости"
+BTN_MUSIC = "🎵 Поиск музыки"
 BTN_CONVERT = "🔄 Конвертер"
 BTN_QR = "📱 QR-код"
 
@@ -48,6 +48,7 @@ MAX_HISTORY = 6
 
 awaiting_image_prompt = {}        # chat_id -> выбранный стиль, ждём описание
 awaiting_weather = set()          # ждём название города
+awaiting_music = set()            # ждём название трека/исполнителя
 awaiting_reminder = set()         # ждём текст напоминания
 awaiting_qr = set()               # ждём текст/ссылку для QR-кода
 
@@ -65,7 +66,7 @@ stats = {"messages": 0, "images": 0}  # простая статистика дл
 def main_keyboard():
     return {
         "keyboard": [
-            [{"text": BTN_WEATHER}, {"text": BTN_NEWS}],
+            [{"text": BTN_WEATHER}, {"text": BTN_MUSIC}],
             [{"text": BTN_REMIND}, {"text": BTN_CONVERT}],
             [{"text": BTN_QR}],
         ],
@@ -316,23 +317,6 @@ def convert_currency(amount: float, from_tok: str, to_tok: str):
     if rate is None:
         return None
     return amount * rate
-
-
-# ---------------------------------------------------------------------------
-# Новости (RSS, бесплатно, без ключа)
-# ---------------------------------------------------------------------------
-def get_news() -> str:
-    resp = requests.get("https://lenta.ru/rss/news", timeout=15)
-    root = ElementTree.fromstring(resp.content)
-    items = root.findall(".//item")[:5]
-    if not items:
-        return "Не удалось получить новости, попробуйте позже."
-    lines = ["📰 Свежие новости:\n"]
-    for item in items:
-        title = item.findtext("title", default="").strip()
-        link = item.findtext("link", default="").strip()
-        lines.append(f"• {title}\n{link}")
-    return "\n\n".join(lines)
 
 
 # ---------------------------------------------------------------------------
@@ -596,11 +580,12 @@ def process_text_message(chat_id, user_text, voice_note=False):
     # --- Нажатие любой кнопки меню сбрасывает "ожидание" от предыдущей кнопки ---
     # (иначе, например, нажатие "Погода" во время ожидания текста для QR было бы
     # воспринято как текст для QR-кода, а не как нажатие кнопки погоды)
-    if user_text in (BTN_WEATHER, BTN_NEWS, BTN_CONVERT, BTN_QR, BTN_REMIND):
+    if user_text in (BTN_WEATHER, BTN_MUSIC, BTN_CONVERT, BTN_QR, BTN_REMIND):
         awaiting_image_prompt.pop(chat_id, None)
         awaiting_weather.discard(chat_id)
         awaiting_reminder.discard(chat_id)
         awaiting_qr.discard(chat_id)
+        awaiting_music.discard(chat_id)
 
     # --- /start ---
     if user_text == "/start":
@@ -608,19 +593,20 @@ def process_text_message(chat_id, user_text, voice_note=False):
         awaiting_weather.discard(chat_id)
         awaiting_reminder.discard(chat_id)
         awaiting_qr.discard(chat_id)
+        awaiting_music.discard(chat_id)
         send_message(
             chat_id,
             "Привет! Я ИИ-помощник. Пишите мне что угодно.\n\n"
             "Чтобы получить картинку — просто напишите (или скажите голосом) "
             "«нарисуй ...» и описание.\n\n"
-            "Кнопками снизу можно узнать погоду, новости, "
+            "Кнопками снизу можно узнать погоду, найти музыку, "
             "сделать QR-код или поставить напоминание.\n\n"
             "Конвертер валют и единиц работает прямо по тексту — просто "
             "напишите, например: «100 USD в рубли» или «5 км в мили».\n\n"
             "Также можете прислать фото — я опишу, что на нём.\n\n"
             "А если нужна свежая информация из интернета — напишите "
             "«найди ...» или «поищи ...».\n\n"
-            "Хотите послушать музыку — напишите «включи ...» или «поставь ...» "
+            "Музыку можно включить и прямо текстом: «включи ...» или «поставь ...» "
             "с названием трека.",
             with_keyboard=True,
         )
@@ -658,13 +644,15 @@ def process_text_message(chat_id, user_text, voice_note=False):
             print("Ошибка погоды:", e)
         return "ok"
 
-    # --- Кнопка "Новости" ---
-    if user_text == BTN_NEWS:
-        try:
-            send_message(chat_id, get_news(), with_keyboard=True)
-        except Exception as e:
-            send_message(chat_id, "Не удалось получить новости, попробуйте позже.", with_keyboard=True)
-            print("Ошибка новостей:", e)
+    # --- Кнопка "Поиск музыки" ---
+    if user_text == BTN_MUSIC:
+        awaiting_music.add(chat_id)
+        send_message(chat_id, "Напишите название трека или исполнителя.")
+        return "ok"
+
+    if chat_id in awaiting_music:
+        awaiting_music.discard(chat_id)
+        handle_music_request(chat_id, user_text)
         return "ok"
 
     # --- Кнопка "Конвертер" — просто подсказка, сам конвертер работает по тексту ниже ---
